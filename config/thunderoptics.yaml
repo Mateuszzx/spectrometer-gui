@@ -1,0 +1,48 @@
+# Thunder Optics C Spectrometer (formerly SMA-E).
+# https://thunderoptics.fr/product/sma-e-spectrometer/
+# The product page lists a colour CMOS of 1800×1200 and 1800 spectral pixels.
+# This file is what the app requests from the driver. The cubic below is valid
+# only for the column count it was fitted on. Replace a0–a3 with the calibration
+# file shipped on the instrument USB stick.
+# Loaded by load_thunder_config(). An optional overlay path merges on top of these values.
+
+camera:
+  device_index: 4          # /dev/videoN
+  frame_width: 1920        # requested UVC width; native sensor on the SMA-E page is 1800
+  frame_height: 1080       # requested UVC height; native sensor on the SMA-E page is 1200
+  roi_y_start: 280         # vertical ROI of the spectral stripe, in the negotiated frame
+  roi_y_end: 600
+  exposure: 1500.0         # V4L2 manual exposure
+  gain: 30.0
+  fps: 2.0                 # spacing between averaged capture frames
+  auto_exposure: 1         # 1 = manual mode on most V4L2 drivers
+  buffer_size: 1           # keep driver queue short (cuts live lag)
+  live_flush_frames: 4     # discard stale buffered frames before each live read
+  prefer_mjpg: true        # MJPEG is often required to unlock the native 1800×1200 mode
+
+acquisition:
+  average_frames: 10       # images averaged per dark / reference / measure
+  average_frames_min: 1
+  average_frames_max: 120
+  synthetic_demo: false
+  default_mode: absolute   # absolute | reflection | absorption
+  live_interval_ms: 150    # Streamlit live refresh period
+  preview_max_width: 640   # downscale live/sensor preview for UI speed
+
+filter:
+  enabled: true
+  window_length: 11        # Savitzky–Golay; must be odd
+  polyorder: 3
+
+# Pixel → nm: λ(x) = a0 + a1·x + a2·x² + a3·x³  (a3 often labelled D)
+wavelength:
+  enabled: true
+  a0: 359.983773
+  a1: 0.26482365
+  a2: 2.445666e-6
+  a3: -8.555e-9            # cubic term D
+
+save:
+  sample_id: thunder_sample
+  output_path: data/thunder_capture.csv
+  calibration_path: data/thunder_calibration   # writes .yaml + .csv stem
