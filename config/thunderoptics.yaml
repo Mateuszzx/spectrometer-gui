@@ -39,7 +39,7 @@ wavelength:
   enabled: true
   a0: 359.983773
   a1: 0.26482365
-  a2: 2.445666e-6
+  a2: 2.445666e-5
   a3: -8.555e-9            # cubic term D
 
 save:
