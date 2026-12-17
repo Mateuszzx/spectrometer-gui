@@ -39,7 +39,11 @@ Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 uv sync --group dev
 ```
 
-On Linux the spectrometer appears as `/dev/videoN`. Set `camera.device_index` to that `N`. No other program should hold the device while this app is open.
+Linux (V4L2) and Windows (DirectShow) are supported. Pick the spectrometer by name under **Camera** in the sidebar; **Refresh cameras** rescans after plugging it in. `camera.device_index` in the YAML is the camera selected at start: `N` of `/dev/videoN` on Linux, the DirectShow index on Windows. If that index is not connected, the app selects the camera whose name contains "Thunder", or else the first one.
+
+`exposure` is in units of 100 µs. Windows drivers only accept powers of two in seconds, so there the value is rounded to the nearest one (1500 = 150 ms becomes 1/8 s = 125 ms). Do not mix dark, blank, and sample spectra from the two platforms.
+
+No other program should hold the device while this app is open.
 
 ## Run
 

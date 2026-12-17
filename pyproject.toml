@@ -11,6 +11,7 @@ maintainers = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "cv2-enumerate-cameras>=1.4.0",
     "fastexcel>=0.16",
     "matplotlib>=3.11.2",
     "opencv-python>=5.0.0.93",

@@ -20,7 +20,13 @@ import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
 
-from science_spectro.capture.camera import CameraConfig, SpectrumCamera
+from science_spectro.capture.camera import (
+    CameraConfig,
+    CameraDevice,
+    SpectrumCamera,
+    default_camera_index,
+    list_cameras,
+)
 from science_spectro.capture.config import ThunderConfig, load_thunder_config
 from science_spectro.capture.io import export_calibration, save_measurement
 from science_spectro.capture.session import CaptureSession, FilterSettings, MeasureMode
@@ -63,6 +69,34 @@ def _init_state(defaults: ThunderConfig) -> None:
         st.session_state.plot_y = None
     if "plot_label" not in st.session_state:
         st.session_state.plot_label = "Intensity"
+
+
+@st.cache_data(show_spinner=False)
+def _connected_cameras() -> list[CameraDevice]:
+    """Cached so ordinary reruns do not query the OS; "Refresh cameras" clears it."""
+    return list_cameras()
+
+
+def _select_camera(configured: int) -> int:
+    """Pick a connected camera by name; fall back to a raw index if none can be listed."""
+    if st.button("Refresh cameras", width="stretch"):
+        _connected_cameras.clear()
+    try:
+        devices = _connected_cameras()
+    except Exception as exc:  # noqa: BLE001 — a manual index still works
+        st.warning(f"Could not list cameras: {exc}")
+        devices = []
+    if not devices:
+        st.caption("No cameras detected. Enter an index, or connect one and refresh.")
+        return int(st.number_input("Device index", min_value=0, value=configured, step=1))
+    labels = {device.index: device.label for device in devices}
+    indices = list(labels)
+    return st.selectbox(
+        "Camera",
+        options=indices,
+        index=indices.index(default_camera_index(devices, configured)),
+        format_func=lambda index: labels.get(index, f"Camera {index}"),
+    )
 
 
 def _synthetic_frame(config: CameraConfig, t: float = 0.0) -> np.ndarray:
@@ -354,9 +388,7 @@ def run() -> None:
         use_synthetic = st.checkbox(
             "Synthetic demo (no camera)", value=defaults.synthetic_demo
         )
-        device_index = st.number_input(
-            "Device index (/dev/videoN)", min_value=0, value=cam0.device_index, step=1
-        )
+        device_index = _select_camera(cam0.device_index)
         frame_width = st.number_input(
             "Frame width", min_value=160, value=cam0.frame_width, step=16
         )
@@ -370,7 +402,11 @@ def run() -> None:
             "ROI Y end", min_value=1, value=cam0.roi_y_end, step=1
         )
         exposure = st.number_input(
-            "Exposure", min_value=1.0, value=float(cam0.exposure), step=50.0
+            "Exposure [×100 µs]",
+            min_value=1.0,
+            value=float(cam0.exposure),
+            step=50.0,
+            help="On Windows this is rounded to the nearest power of two in seconds (1/4, 1/8, …).",
         )
         gain = st.number_input("Gain", min_value=0.0, value=float(cam0.gain), step=1.0)
         fps = st.number_input(

@@ -4,11 +4,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import cv2
 import numpy as np
 import polars as pl
 import pytest
 
-from science_spectro.capture.camera import CameraConfig
+from science_spectro.capture import camera as camera_module
+from science_spectro.capture.camera import (
+    CameraConfig,
+    CameraDevice,
+    SpectrumCamera,
+    default_camera_index,
+    dshow_exposure,
+)
 from science_spectro.capture.config import load_thunder_config
 from science_spectro.capture.io import export_calibration, measurement_frame, save_measurement
 from science_spectro.capture.session import (
@@ -288,3 +296,44 @@ def test_load_thunderoptics_yaml_overrides(tmp_path: Path) -> None:
     assert cfg.average_frames == 5
     assert cfg.default_mode is MeasureMode.REFLECTION
     assert cfg.filter.window_length == 11
+
+
+def test_default_camera_index() -> None:
+    webcam, thunder = CameraDevice(0, "Integrated Camera"), CameraDevice(1, "Thunder Optics")
+    assert default_camera_index([webcam, thunder], 0) == 0
+    assert default_camera_index([webcam, thunder], 4) == 1
+    assert default_camera_index([webcam], 4) == 0
+    assert default_camera_index([], 4) == 4
+
+
+def test_dshow_exposure_is_log2_seconds() -> None:
+    assert dshow_exposure(1500.0) == -3  # 150 ms -> 1/8 s
+    assert dshow_exposure(10000.0) == 0
+
+
+class _FakeCapture:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, float]] = []
+
+    def set(self, prop: int, value: float) -> bool:
+        self.calls.append((prop, value))
+        return True
+
+
+@pytest.mark.parametrize(
+    ("platform", "backend", "auto", "exposure"),
+    [("linux", cv2.CAP_V4L2, 1, 1500.0), ("win32", cv2.CAP_DSHOW, 0, -3)],
+)
+def test_apply_mode_per_platform(
+    monkeypatch: pytest.MonkeyPatch, platform: str, backend: int, auto: int, exposure: float
+) -> None:
+    monkeypatch.setattr(camera_module.sys, "platform", platform)
+    assert camera_module.capture_backend() == backend
+    cap = _FakeCapture()
+    SpectrumCamera._apply_mode(cap, load_thunder_config().camera, "MJPG", 1920, 1080)
+    values = dict(cap.calls)
+    assert values[cv2.CAP_PROP_AUTO_EXPOSURE] == auto
+    assert values[cv2.CAP_PROP_EXPOSURE] == exposure
+    order = [prop for prop, _ in cap.calls]
+    fourcc_last = order.index(cv2.CAP_PROP_FOURCC) > order.index(cv2.CAP_PROP_FRAME_HEIGHT)
+    assert fourcc_last is (platform == "win32")

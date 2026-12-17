@@ -1,13 +1,60 @@
-"""OpenCV V4L2 capture for the Thunder Optics camera spectrometer."""
+"""OpenCV capture (V4L2 on Linux, DirectShow on Windows) for the Thunder Optics spectrometer."""
 
 from __future__ import annotations
 
+import math
+import sys
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
+from cv2_enumerate_cameras import enumerate_cameras
 
 from science_spectro.capture.spectrum import extract_spectrum
+
+
+def capture_backend() -> int:
+    """OpenCV backend for this platform. Device indices are only valid within one backend."""
+    if sys.platform == "win32":
+        return cv2.CAP_DSHOW
+    if sys.platform.startswith("linux"):
+        return cv2.CAP_V4L2
+    return cv2.CAP_ANY
+
+
+def dshow_exposure(exposure: float) -> int:
+    """Convert V4L2 exposure (units of 100 µs) to DirectShow's log2(seconds)."""
+    return round(math.log2(max(exposure, 1.0) * 1e-4))
+
+
+@dataclass(frozen=True)
+class CameraDevice:
+    """A connected camera; ``index`` is what ``CameraConfig.device_index`` expects."""
+
+    index: int
+    name: str
+
+    @property
+    def label(self) -> str:
+        if sys.platform.startswith("linux"):
+            return f"{self.name} (/dev/video{self.index})"
+        return f"{self.name} (#{self.index})"
+
+
+def list_cameras() -> list[CameraDevice]:
+    """Connected capture devices, indexed for ``capture_backend()``."""
+    found = [CameraDevice(int(c.index), str(c.name)) for c in enumerate_cameras(capture_backend())]
+    return sorted(found, key=lambda device: device.index)
+
+
+def default_camera_index(devices: list[CameraDevice], configured: int) -> int:
+    """Configured index if connected, else the Thunder Optics by name, else the first camera."""
+    if not devices or any(device.index == configured for device in devices):
+        return configured
+    for device in devices:
+        if "thunder" in device.name.lower():
+            return device.index
+    return devices[0].index
 
 
 @dataclass(frozen=True)
@@ -54,9 +101,12 @@ class SpectrumCamera:
         if self.is_open:
             return
         cfg = self.config
-        cap = cv2.VideoCapture(cfg.device_index, cv2.CAP_V4L2)
+        cap = cv2.VideoCapture(cfg.device_index, capture_backend())
         if not cap.isOpened():
-            raise RuntimeError(f"Unable to open /dev/video{cfg.device_index}")
+            raise RuntimeError(
+                f"Unable to open camera {cfg.device_index}. "
+                "Check that it is connected and no other app is using it."
+            )
         self._cap = cap
 
         width, height = self._request_native_resolution(cap, cfg)
@@ -151,7 +201,7 @@ class SpectrumCamera:
         cap: cv2.VideoCapture,
         cfg: CameraConfig,
     ) -> tuple[int, int]:
-        """Ask V4L2 for the configured native size; try MJPEG then raw if needed."""
+        """Ask the driver for the configured native size; try MJPEG then raw if needed."""
         attempts: list[tuple[str | None, int, int]] = []
         if cfg.prefer_mjpg:
             attempts.append(("MJPG", cfg.frame_width, cfg.frame_height))
@@ -189,13 +239,26 @@ class SpectrumCamera:
         width: int,
         height: int,
     ) -> None:
-        if fourcc_name is not None:
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc_name))
+        dshow = capture_backend() == cv2.CAP_DSHOW
+        fourcc = None if fourcc_name is None else cv2.VideoWriter_fourcc(*fourcc_name)
+        if fourcc is not None and not dshow:
+            cap.set(cv2.CAP_PROP_FOURCC, fourcc)
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        if fourcc is not None and dshow:
+            # DirectShow forgets the FOURCC when the size changes, so it goes last.
+            cap.set(cv2.CAP_PROP_FOURCC, fourcc)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, max(1, int(cfg.buffer_size)))
-        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, cfg.auto_exposure)
-        cap.set(cv2.CAP_PROP_EXPOSURE, cfg.exposure)
+        if dshow:
+            # cfg uses V4L2 values, where 1 = manual. In DirectShow 1 = auto, 0 = manual,
+            # and writing an exposure value would switch auto off again.
+            manual = cfg.auto_exposure == 1
+            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0 if manual else 1)
+            if manual:
+                cap.set(cv2.CAP_PROP_EXPOSURE, dshow_exposure(cfg.exposure))
+        else:
+            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, cfg.auto_exposure)
+            cap.set(cv2.CAP_PROP_EXPOSURE, cfg.exposure)
         cap.set(cv2.CAP_PROP_GAIN, cfg.gain)
 
     def _probe_resolution(self, cap: cv2.VideoCapture) -> tuple[int, int]:

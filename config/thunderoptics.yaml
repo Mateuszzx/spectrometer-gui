@@ -7,15 +7,15 @@
 # Loaded by load_thunder_config(). An optional overlay path merges on top of these values.
 
 camera:
-  device_index: 4          # /dev/videoN
+  device_index: 4          # preselected camera; /dev/videoN on Linux, DirectShow index on Windows
   frame_width: 1920        # requested UVC width; native sensor on the SMA-E page is 1800
   frame_height: 1080       # requested UVC height; native sensor on the SMA-E page is 1200
   roi_y_start: 280         # vertical ROI of the spectral stripe, in the negotiated frame
   roi_y_end: 600
-  exposure: 1500.0         # V4L2 manual exposure
+  exposure: 1500.0         # units of 100 µs; on Windows rounded to a power of two in seconds
   gain: 30.0
   fps: 2.0                 # spacing between averaged capture frames
-  auto_exposure: 1         # 1 = manual mode on most V4L2 drivers
+  auto_exposure: 1         # V4L2 value, 1 = manual; translated on Windows
   buffer_size: 1           # keep driver queue short (cuts live lag)
   live_flush_frames: 4     # discard stale buffered frames before each live read
   prefer_mjpg: true        # MJPEG is often required to unlock the native 1800×1200 mode
